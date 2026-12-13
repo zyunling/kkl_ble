@@ -96,7 +96,7 @@ class KKLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_SN: data.get(CONF_SN, "").strip(),
                     CONF_PIN: data.get(CONF_PIN, "").strip(),
                     CONF_TOKEN: data.get(CONF_TOKEN, "").strip(),
-                    CONF_DEVICE_TYPE: KKLDeviceType.SOCKET.value,
+                    CONF_DEVICE_TYPE: data.get(CONF_DEVICE_TYPE, KKLDeviceType.SOCKET.value),
                     CONF_ELECTRIC_PRICE: data.get(CONF_ELECTRIC_PRICE, DEFAULT_ELECTRIC_PRICE),
                     CONF_POWER_LIMIT: data.get(CONF_POWER_LIMIT, DEFAULT_POWER_LIMIT),
                     CONF_SCAN_INTERVAL: data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
@@ -104,6 +104,12 @@ class KKLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
         fields: dict[Any, Any] = {
+            vol.Required(CONF_DEVICE_TYPE, default=KKLDeviceType.SOCKET.value): vol.In(
+                {
+                    t.value: DEVICE_TYPE_LABELS.get(t.value, t.value)
+                    for t in KKLDeviceType
+                }
+            ),
             vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): selector.NumberSelector(
                 selector.NumberSelectorConfig(
                     min=5,
@@ -200,17 +206,9 @@ class KKLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 errors[CONF_MAC] = "invalid_mac"
 
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_MAC): str,
-                vol.Optional(CONF_DEVICE_TYPE, default=KKLDeviceType.SOCKET.value): vol.In(
-                    {
-                        DEVICE_TYPE_LABELS.get(t.value, t.value): t.value
-                        for t in KKLDeviceType
-                    }
-                ),
-            }
-        )
+        # Device type is chosen in the confirm step (shared by discovery and
+        # manual flows), using {value: label} so voluptuous validates the key.
+        schema = vol.Schema({vol.Required(CONF_MAC): str})
         return self.async_show_form(
             step_id="manual",
             data_schema=schema,

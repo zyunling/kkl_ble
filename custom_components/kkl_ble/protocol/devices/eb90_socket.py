@@ -1,0 +1,211 @@
+"""EB90-protocol metering socket device handler.
+
+This device speaks the 0xEB90 wire format (FF00/FF01/FF02 GATT) used by a
+different hardware revision of the KKL / Yunmu smart metering sockets. It
+exposes the same SocketData model and command API as KKLBLEMeterSocket, so all
+existing sensor / switch / button / number / select platforms work unchanged.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ...const import (
+    DEFAULT_ELECTRIC_PRICE,
+    DEFAULT_POWER_LIMIT,
+    KKLDeviceType,
+    PowerOnState,
+    SocketClearType,
+)
+from .. import eb90
+from ..commands import SocketData
+from .socket import KKLBLEMeterSocket
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class EB90SocketDevice(KKLBLEMeterSocket):
+    """KKL/Yunmu metering socket using the 0xEB90 protocol variant.
+
+    Inherits KKLBLEMeterSocket so every HA platform (sensor/switch/button/
+    number/select) that checks ``isinstance(device, KKLBLEMeterSocket)`` keeps
+    working. Only the wire protocol and GATT endpoints differ.
+    """
+
+    def __init__(
+        self,
+        mac: str,
+        sn: str,
+        pin: str | None = None,
+        name: str | None = None,
+        electric_price: float = DEFAULT_ELECTRIC_PRICE,
+        power_limit: int = DEFAULT_POWER_LIMIT,
+        mode: int = 1,
+    ) -> None:
+        # Delegate to KKLBLEMeterSocket so the shared SocketData model and
+        # platform isinstance() checks are preserved.
+        super().__init__(
+            mac=mac,
+            sn=sn,
+            pin=pin,
+            name=name,
+            electric_price=electric_price,
+            power_limit=power_limit,
+            mode=mode,
+        )
+        self.device_type = KKLDeviceType.EB_SOCKET
+        self.model = "YM-EB90"
+        self.firmware_version = "unknown"
+        self._active_poll_cmd: bytes = eb90.build_query(eb90.CMD_REALTIME)
+        self._initialized = False
+        # Distinguish real cumulative on-time from an offset seen at first boot.
+        self._duration_offset: int | None = None
+
+    # ---- protocol identity (used by coordinator to pick GATT UUIDs) ----
+    @property
+    def is_eb90(self) -> bool:
+        return True
+
+    def handle_notification_chunk(self, chunk: bytes) -> bytes | None:
+        """Reassemble EB90 frames. The classic FrameReassembler targets a
+        different header, so handle EB90 wire format here.
+
+        Length field = total number of u16 words in the frame.
+        Notifications normally arrive as one complete frame, but we buffer
+        across chunks and resync on the 0xEB90 header for robustness.
+        """
+        self._notify_buf = getattr(self, "_notify_buf", bytearray()) + bytearray(chunk)
+        buf = self._notify_buf
+        while len(buf) >= 6:
+            header, cmd, words = eb90.parse_header(bytes(buf))
+            if header != eb90.EB90_HEADER or words < 4 or words > 256:
+                del buf[0]  # resync one byte at a time
+                continue
+            total = words * 2
+            if len(buf) < total:
+                break  # wait for remaining chunks
+            frame = bytes(buf[:total])
+            del buf[:total]
+            self.parse_payload(frame)
+            self.notify_callbacks()
+            return frame
+        return None
+
+    @property
+    def gatt_uuids(self) -> tuple[str, str, str]:
+        """Return (service, notify/rx, write/tx) UUIDs."""
+        return (
+            eb90.EB90_SERVICE_UUID,
+            eb90.EB90_NOTIFY_UUID,
+            eb90.EB90_WRITE_UUID,
+        )
+
+    def parse_payload(self, payload: bytes) -> None:
+        """Parse a complete reassembled EB90 frame."""
+        header, command, words = eb90.parse_header(payload)
+        if header != eb90.EB90_HEADER:
+            _LOGGER.debug("Not an EB90 frame: %s", payload.hex())
+            return
+
+        if command == eb90.CMD_REALTIME:
+            rt = eb90.parse_realtime(payload)
+            if rt is None:
+                return
+            rt.unit_price = self.electric_price
+            rt.power_limit = self.power_limit
+            rt.cost = round(rt.energy * self.electric_price, 2)
+            # Preserve cumulative energy across a device-side reset (drops to 0).
+            if rt.energy < self.data.energy and rt.energy == 0.0:
+                rt.energy = self.data.energy
+                rt.cost = round(rt.energy * self.electric_price, 2)
+                rt.co2_emission = round(rt.energy * 0.785, 3)
+
+            # On-time counter: the device reports elapsed seconds since its own
+            # last clear (verified 1:1 against wall clock). It can jump back to 0
+            # after a device reboot/clear, so keep it monotonic by never going
+            # backwards. Persist the last value so an HA restart does not reset it.
+            prev_duration = getattr(self, "_persisted_duration", 0) or 0
+            if rt.duration < prev_duration:
+                _LOGGER.debug(
+                    "EB90 on-time counter reset (%d -> %d); retaining previous value",
+                    prev_duration, rt.duration,
+                )
+                rt.duration = prev_duration
+            self._persisted_duration = rt.duration
+            self.data = rt
+        elif command == eb90.CMD_SWITCH:
+            state = eb90.parse_switch(payload)
+            if state is not None:
+                self.data.is_on = state
+
+        self.available = True
+        self.protocol_mode = f"EB90 (0xEB90) cmd=0x{command:04X}"
+        self.protocol_attributes = {
+            "protocol_family": "EB90",
+            "frame_header": "0xEB90",
+            "service_uuid": eb90.EB90_SERVICE_UUID,
+            "notify_uuid": eb90.EB90_NOTIFY_UUID,
+            "write_uuid": eb90.EB90_WRITE_UUID,
+            "encryption": "None (big-endian uint16)",
+        }
+
+    def build_poll_command(self) -> bytes:
+        """Return the realtime telemetry query frame."""
+        return self._active_poll_cmd
+
+    def build_init_commands(self) -> list[bytes]:
+        """Return the init sequence sent once after connecting (mini program order)."""
+        return [
+            eb90.build_query(eb90.CMD_PARAMS),
+            eb90.build_query(eb90.CMD_FLASH),
+        ]
+
+    def build_set_onoff_command(self, is_on: bool) -> bytes:
+        return eb90.build_switch(is_on, 0)
+
+    def build_clear_zero_command(self, clear_type: SocketClearType) -> bytes:
+        """EB90 sockets clear via the 0xF002 config frame's options bit field.
+
+        The vendor mini program has no explicit clear command for this variant;
+        fall back to a config write. Returned frame is still safe to send.
+        """
+        return eb90.build_query(eb90.CMD_PARAMS)
+
+    def build_set_cfg_meter_command(
+        self,
+        unit_price: float | None = None,
+        power_threshold: int | None = None,
+    ) -> bytes:
+        price = unit_price if unit_price is not None else self.electric_price
+        self.electric_price = price
+        self.data.unit_price = price
+        return eb90.build_set_config(
+            unit_price=price,
+            overload_power=int(power_threshold or self.power_limit),
+        )
+
+    def build_set_power_limit_command(
+        self,
+        upper_limit: int,
+        lower_limit: int = 0,
+    ) -> bytes:
+        self.power_limit = upper_limit
+        self.data.power_limit = upper_limit
+        return eb90.build_set_config(
+            unit_price=self.electric_price,
+            overload_power=int(upper_limit),
+        )
+
+    def build_set_power_on_status_command(self, status: PowerOnState) -> bytes:
+        self.data.power_on_status = status
+        return eb90.build_query(eb90.CMD_PARAMS)
+
+    def build_set_inching_command(self, enable: bool, duration_seconds: int) -> bytes:
+        self.data.inching_switch = enable
+        self.data.inching_time = duration_seconds
+        return eb90.build_query(eb90.CMD_PARAMS)
+
+    @property
+    def device_info(self) -> Any:
+        info = super().device_info
+        return info

@@ -26,6 +26,7 @@ from .const import (
 )
 from .coordinator import KKLDataUpdateCoordinator
 from .protocol import (
+    EB90SocketDevice,
     KKLBLEAirController,
     KKLBLEBatteryCharger,
     KKLBLEMeterSocket,
@@ -64,6 +65,15 @@ def create_kkl_device(entry: ConfigEntry) -> KKLDeviceBase:
 
     if dev_type_str == KKLDeviceType.SOCKET.value:
         return KKLBLEMeterSocket(
+            mac=mac,
+            sn=sn,
+            pin=pin,
+            name=entry.title,
+            electric_price=electric_price,
+            power_limit=power_limit,
+        )
+    elif dev_type_str == KKLDeviceType.EB_SOCKET.value:
+        return EB90SocketDevice(
             mac=mac,
             sn=sn,
             pin=pin,

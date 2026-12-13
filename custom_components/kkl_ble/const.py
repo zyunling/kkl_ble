@@ -50,7 +50,8 @@ FRAME_HEADER_OPEN: Final = bytes([0xF0, 0x0F])  # 240, 15
 # Supported Device Types
 class KKLDeviceType(StrEnum):
     """Supported KKL device types."""
-    SOCKET = "socket"  # BLE Metering Socket (Current primary)
+    SOCKET = "socket"  # BLE Metering Socket (classic 0xECED / 0xCAC4 protocol)
+    EB_SOCKET = "eb_socket"  # BLE Metering Socket (0xEB90 protocol variant, FF00 GATT)
     MULTIPLE = "multiple"  # Multi-gang switch (Future extension)
     METER = "meter"  # Electricity Meter (Future extension)
     AIR_CONTROLLER = "air_controller"  # AC IR Controller (Future extension)

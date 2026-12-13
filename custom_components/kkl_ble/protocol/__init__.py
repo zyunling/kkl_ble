@@ -11,7 +11,9 @@ from .commands import (
     parse_socket_data_payload,
 )
 from .crc import compute_kkl_crc16, derive_mac_params, parse_mac_from_local_name
+from . import eb90
 from .devices import (
+    EB90SocketDevice,
     KKLBLEAirController,
     KKLBLEBatteryCharger,
     KKLBLEMeterSocket,
@@ -52,6 +54,8 @@ __all__ = [
     "parse_socket_data_payload",
     "KKLDeviceBase",
     "KKLBLEMeterSocket",
+    "EB90SocketDevice",
+    "eb90",
     "KKLBLEMultipleSwitch",
     "KKLBLEPowerMeter",
     "KKLBLEAirController",

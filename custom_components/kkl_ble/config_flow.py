@@ -37,6 +37,18 @@ from .protocol.crc import parse_mac_from_local_name
 
 _LOGGER = logging.getLogger(__name__)
 
+# Human-readable device-type labels shown in the config flow. The stored value
+# stays the StrEnum value, so existing configurations are unaffected.
+DEVICE_TYPE_LABELS: dict[str, str] = {
+    KKLDeviceType.SOCKET.value: "KKL 计量插座（经典协议）",
+    KKLDeviceType.EB_SOCKET.value: "KKL 计量插座（EB90 协议 / FF00）",
+    KKLDeviceType.MULTIPLE.value: "多路开关",
+    KKLDeviceType.METER.value: "电表",
+    KKLDeviceType.AIR_CONTROLLER.value: "空调红外控制器",
+    KKLDeviceType.BATTERY_CHARGER.value: "电池充电器",
+    KKLDeviceType.SENSOR.value: "环境/水浸传感器",
+}
+
 
 class KKLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for KKL BLE."""
@@ -192,7 +204,10 @@ class KKLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(CONF_MAC): str,
                 vol.Optional(CONF_DEVICE_TYPE, default=KKLDeviceType.SOCKET.value): vol.In(
-                    [t.value for t in KKLDeviceType]
+                    {
+                        DEVICE_TYPE_LABELS.get(t.value, t.value): t.value
+                        for t in KKLDeviceType
+                    }
                 ),
             }
         )

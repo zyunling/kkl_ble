@@ -82,6 +82,29 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
                 except Exception as err:
                     _LOGGER.debug("Failed to restore working frame for %s: %s", self.mac, err)
 
+        # Restore cumulative counters (on-time / energy) persisted across HA
+        # restarts. Device counters restart from 0 after a power cycle, so the
+        # stored high-water mark keeps the entities monotonic.
+        self._last_persisted_duration: int = 0
+        self._last_persisted_energy: float = 0.0
+        if self.config_entry:
+            entry_data = getattr(self.config_entry, "data", {}) or {}
+            entry_opts = getattr(self.config_entry, "options", {}) or {}
+            stored_duration = entry_data.get("eb_duration") or entry_opts.get("eb_duration")
+            stored_energy = entry_data.get("eb_energy") or entry_opts.get("eb_energy")
+            try:
+                if stored_duration is not None:
+                    self._last_persisted_duration = int(stored_duration)
+                    if hasattr(self.device, "_persisted_duration"):
+                        self.device._persisted_duration = self._last_persisted_duration
+            except (TypeError, ValueError):
+                pass
+            try:
+                if stored_energy is not None:
+                    self._last_persisted_energy = float(stored_energy)
+            except (TypeError, ValueError):
+                pass
+
         super().__init__(
             hass,
             _LOGGER,
@@ -113,6 +136,28 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
                 self.mac,
                 err,
             )
+
+    def _persist_runtime_state(self, duration: int, energy: float) -> None:
+        """Persist monotonic cumulative counters into the config entry.
+
+        Throttled: only writes when on-time grew by >= 30 s or energy by
+        >= 0.01 kWh, to avoid excessive config-entry writes each poll.
+        """
+        if not self.config_entry:
+            return
+        d_grew = duration - self._last_persisted_duration >= 30
+        e_grew = energy - self._last_persisted_energy >= 0.01
+        if not (d_grew or e_grew):
+            return
+        try:
+            new_data = dict(self.config_entry.data)
+            new_data["eb_duration"] = max(duration, self._last_persisted_duration)
+            new_data["eb_energy"] = max(energy, self._last_persisted_energy)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+            self._last_persisted_duration = new_data["eb_duration"]
+            self._last_persisted_energy = new_data["eb_energy"]
+        except Exception as err:
+            _LOGGER.debug("Failed to persist runtime state for %s: %s", self.mac, err)
 
     def set_token(self, token: str | None) -> None:
         """Update cloud token dynamically."""
@@ -170,6 +215,17 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
         tx_uuid = ISSC_CHAR_TX_UUID
 
         if not self._client or not self._client.services:
+            return rx_uuid, tx_uuid
+
+        # EB90 sockets use a fixed FF00/FF01/FF02 layout. Prefer exact UUIDs.
+        if getattr(self.device, "is_eb90", False):
+            from .protocol import eb90
+            rx_uuid = eb90.EB90_NOTIFY_UUID
+            tx_uuid = eb90.EB90_WRITE_UUID
+            self._rx_char_uuid = rx_uuid
+            self._tx_char_uuid = tx_uuid
+            _LOGGER.debug("Resolved EB90 GATT endpoints for %s: RX=%s TX=%s",
+                          self.mac, rx_uuid, tx_uuid)
             return rx_uuid, tx_uuid
 
         _LOGGER.info("Connected to %s. Discovered GATT Services:", self.mac)
@@ -322,6 +378,15 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
                 await asyncio.sleep(0.5)
                 self._connected = True
                 self._failed_poll_count = 0
+                # Read RSSI straight from the active GATT connection. Advertising
+                # usually stops while connected, so the advertisement callback
+                # alone would leave the sensor stuck at "unknown".
+                try:
+                    conn_rssi = getattr(self._client, "rssi", None)
+                    if conn_rssi is not None:
+                        self.device.rssi = conn_rssi
+                except Exception:
+                    pass
                 _LOGGER.debug("Connected and subscribed to %s (RX: %s, TX: %s)", self.mac, rx_uuid, tx_uuid)
                 return True
 
@@ -498,8 +563,63 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
 
         return None
 
+    async def _async_update_eb90(self) -> KKLDeviceBase:
+        """Poll an EB90-protocol socket (fixed FF00 GATT / 0xEB90 frames)."""
+        from .protocol import eb90
+
+        if not await self.async_connect():
+            self._failed_poll_count += 1
+            self.device.available = False
+            raise UpdateFailed(
+                f"EB90 socket {self.mac} could not be connected "
+                f"({self._failed_poll_count} consecutive misses)"
+            )
+
+        # One-time init sequence mirroring the vendor mini program:
+        # 0xF002 (params) then 0xF004 (flash), then start polling.
+        if not getattr(self.device, "_initialized", False):
+            for cmd in self.device.build_init_commands():
+                await self.async_send_command(cmd, wait_response=False, timeout=1.0)
+                await asyncio.sleep(0.4)
+            self.device._initialized = True
+
+        # Poll relay state then live telemetry. Responses arrive via notify and
+        # are folded into self.device by handle_notification_chunk -> parse_payload.
+        await self.async_send_command(eb90.build_query(eb90.CMD_SWITCH),
+                                      wait_response=False, timeout=1.0)
+        await asyncio.sleep(0.15)
+        response = await self.async_send_command(
+            eb90.build_query(eb90.CMD_REALTIME), wait_response=True, timeout=3.0
+        )
+
+        # Refresh RSSI from the live connection every poll (advertising stops
+        # while connected, so the advertisement callback is not sufficient).
+        try:
+            conn_rssi = getattr(self._client, "rssi", None)
+            if conn_rssi is not None:
+                self.device.rssi = conn_rssi
+        except Exception:
+            pass
+
+        if response is not None:
+            self._failed_poll_count = 0
+            self._cached_working_frame = eb90.build_query(eb90.CMD_REALTIME)
+        else:
+            self._failed_poll_count += 1
+
+        # Persist monotonic counters for the EB90 socket.
+        self._persist_runtime_state(
+            int(getattr(self.device.data, "duration", 0) or 0),
+            float(getattr(self.device.data, "energy", 0.0) or 0.0),
+        )
+        return self.device
+
     async def _async_update_data(self) -> KKLDeviceBase:
         """Periodic update task to poll live socket telemetry directly via BLE."""
+        # EB90 sockets use a fixed, known command set - no probing/cloud needed.
+        if getattr(self.device, "is_eb90", False):
+            return await self._async_update_eb90()
+
         # 1. Background cloud task: Token renewal & device SN mapping
         session = async_get_clientsession(self.hass)
         dynamic_bytecode = None

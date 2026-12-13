@@ -1,192 +1,94 @@
-# KKL BLE - Home Assistant Integration
+# 蓝牙计量插座（KKL BLE）
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![HA Version](https://img.shields.io/badge/Home%20Assistant-2024.4%2B-blue.svg)](https://www.home-assistant.io/)
-[![IoT Class](https://img.shields.io/badge/IoT%20Class-Local%20Polling-brightgreen.svg)](https://www.home-assistant.io/blog/2016/02/12/classifying-the-internet-of-things/#classifiers)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.4%2B-blue.svg)](https://www.home-assistant.io/)
+[![本地轮询](https://img.shields.io/badge/IoT%20Class-Local%20Polling-brightgreen.svg)](https://www.home-assistant.io/blog/2016/02/12/classifying-the-internet-of-things/#classifiers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[English](README.md) | [繁體中文](README_zh.md)
+用于 Home Assistant 的 **控控乐 / 云牧（KKL / Yunmu）蓝牙计量插座**本地集成。
 
-<img src="https://github.com/wescom-code/kkl_ble/blob/ddb1cec69266962329cc6cd905189f0629956760/custom_components/kkl_ble/brand/icon.png" style="height:128px;" />
+**100% 本地 BLE 通信**，无需微信 Token、无需云端、无需 SN/PIN，支持 ESPHome 蓝牙代理，秒级刷新。
 
-Home Assistant custom integration for **KKL / Yunmu (控控樂)** Bluetooth Smart Power Metering Sockets (**YM-S1-BE**, **YM-S1-BES**).
-
-Operates **100% locally and offline via BLE (Bluetooth Low Energy)** with zero cloud dependency, no WeChat miniprogram token requirement, sub-second polling speed, and full support for ESPHome Bluetooth Proxies.
-
-<p>
-  <img src="https://github.com/user-attachments/assets/5ea5bb62-86cb-404d-b385-c478491172bf" height="128" />
-  <img src="https://github.com/user-attachments/assets/fa6d363f-46fa-4748-aaee-d99829de7104" height="128" />
-</p>
+> 📖 完整安装步骤与常见问题见 **[安装说明.md](安装说明.md)**
 
 ---
 
-## 🌟 Key Features
+## 主要功能
 
-* **100% Local & Cloud-Free**:
-  * Communicates directly with sockets over BLE.
-  * No external internet connection, WeChat credentials, or cloud servers required.
-* **Universal Adaptive Protocol Engine (Probe & Lock-on)**:
-  * Automatically discovers, negotiates, and locks onto the device's native protocol:
-    * **Mode 1 V5 (Encrypted Long Frame)**: `0xEC, 0xED` header, MAC-derived XOR mask + CRC16 seed (`YM-S1-BES V5`).
-    * **Mode 1 V4 (Encrypted Long Frame)**: `YM-S1-BES V4`.
-    * **Raw V5 (Plaintext Short Frame)**: `0xCA, 0xC4` header, 18-byte format (`YM-S1-BE V5`).
-  * **Working Frame Persistence**: Caches the negotiated working frame into configuration data, enabling instant (~100ms) reconnection upon Home Assistant restart without re-probing.
-* **High RF Resilience for Bluetooth Proxies**:
-  * **Dual-Tier Timeout Engine**: 3.5s for cached working frames (accommodating Wi-Fi proxy jitter) and 2-attempt 1.5s probing (filtering out single-packet RF drops).
-  * **Keep-Alive Architecture**: Avoids rapid disconnects and reconnects, preventing GATT Error `-2` on ESPHome proxies.
-  * **Transient Drop Tolerance**: Dynamic miss threshold ensures entities do not flicker to `unavailable` during temporary RF packet loss.
-* **Comprehensive Real-Time Telemetry & Energy Dashboard Ready**:
-  * Reports Voltage (V), Current (A), Active Power (W), Power Factor, Cumulative Energy (kWh), Accumulated Cost, Duration (min), CO₂ Emissions (kg), and RSSI (dBm).
-  * Energy sensor configured as `total_increasing`, seamlessly integrating with the official **Home Assistant Energy Dashboard**.
-* **Diagnostic Sensor: Decoding Mode (`protocol_mode`)**:
-  * Real-time visibility into the locked protocol family (`Mode 1 V5`, `Mode 1 V4`, `Raw V5`), header signatures, and encryption attributes.
-* **Device Control & Safety**:
-  * Relay power switch.
-  * Power-on status selector (`Always Off`, `Always On`, `Restore Previous State`).
-  * Overload alarm limit (W) and electricity unit price configuration.
-  * Action buttons: Sync Data, Reset Energy, Reset Time, Reset Cost, Reset All.
-* **Streamlined Modern Configuration UI**:
-  * Native Home Assistant `NumberSelector` for polling interval (seconds).
-  * Advanced/optional fields (SN, Token, PIN) organized in a native collapsible section, default-collapsed for clean zero-cloud setup.
-  * Native `Bluetooth:` device registry connection linking directly to the Home Assistant Bluetooth Advertisement Monitor.
+- **纯本地离线**：直接与插座通过蓝牙通信，无外网依赖。
+- **多协议 / 多型号**：自动识别经典协议（`0xECED`、`0xCAC4`）与本版本新增的 **EB90 协议**（`0xEB90`，`FF00/FF01/FF02` 服务）。
+- **数据完整**：电压、电流、功率、功率因数、频率、累计电量、累计金额、通电时长、碳排放、信号强度（RSSI）。
+- **能源仪表板**：累计电量传感器可直接接入 HA 能源面板。
+- **控制与设定**：继电器开关、通电默认状态、告警功率、电费单价、点动时长、电量/时长/金额清零。
+- **连接稳定**：工作帧缓存、双级超时、保活机制，适配 ESPHome 蓝牙代理。
 
-<div>
-  <img src="https://github.com/user-attachments/assets/ffbb48fc-a79c-43e0-9094-cb486b2497f5" alt="HA Screenshot 1" height="720" />
-</div>
+## 支持型号
+
+| 型号 | 硬件版本 | 协议 | 帧长 | 加密 |
+|:---|:---:|:---:|:---:|:---|
+| YM-S1-BES | V5 | Mode 1 V5 | 38 字节 | XOR + CRC16 |
+| YM-S1-BES | V4 | Mode 1 V4 | 38 字节 | XOR + CRC16 |
+| YM-S1-BE | V5 | Raw V5 | 18 字节 | 明文 |
+| EB90 插座 | — | EB90（`0xEB90`） | 44 字节 | 校验和 |
+
+> 插座广播名以 `YUNM` 开头。
 
 ---
 
-## 🔌 Supported Hardware
+## 安装
 
-| Model | Hardware Version | Protocol Mode | Packet Length | Encryption |
-| :--- | :---: | :---: | :---: | :--- |
-| **YM-S1-BES** | V5 | Mode 1 V5 | 38 Bytes | XOR Mask + CRC16 |
-| **YM-S1-BES** | V4 | Mode 1 V4 | 38 Bytes | XOR Mask + CRC16 |
-| **YM-S1-BE** | V5 | Raw V5 | 18 Bytes | Plaintext |
+### 方法一：集成市场（推荐，无需 HACS）
 
-> Sockets broadcast BLE advertisement packets with local name starting with `YUNM`.
+1. HA → **设置 → 设备与服务 → 添加集成**。
+2. 左下角 **添加存储库**，填入：`https://github.com/zyunling/kkl_ble`，类别选 **集成**。
+3. 搜索 **蓝牙计量插座**，下载安装；若提示风险勾选"我了解风险"。
+4. 重启 HA 后再次搜索并添加集成。
 
----
+### 方法二：HACS
 
-## 📦 Installation
+HACS → 右上角三点 → **自定义存储库** → 填入上述仓库地址、类别 **Integration** → 搜索 **蓝牙计量插座** → 下载 → 重启 HA。
 
-### Method 1: HACS (Recommended)
+### 方法三：手动
 
-1. Open **HACS** in your Home Assistant instance.
-2. Click the three dots in the top right corner and select **Custom repositories**.
-3. Add the repository URL and choose category **Integration**.
-4. Search for **KKL BLE** and click **Download**.
-5. Restart Home Assistant.
+下载仓库，把 `custom_components/kkl_ble/` 复制到 HA 配置目录的 `custom_components/` 下，重启 HA。
 
-### Method 2: Manual Installation
-
-1. Download the latest release from the repository.
-2. Copy the `custom_components/kkl_ble` directory into your Home Assistant `<config_dir>/custom_components/` folder.
-3. Ensure the folder structure is:
-   ```text
-   config/
-   └── custom_components/
-       └── kkl_ble/
-           ├── __init__.py
-           ├── manifest.json
-           ├── config_flow.py
-           ├── coordinator.py
-           ├── sensor.py
-           ├── switch.py
-           ├── button.py
-           ├── number.py
-           ├── select.py
-           ├── const.py
-           ├── protocol/
-           └── translations/
-   ```
-4. Restart Home Assistant.
+更多细节见 **[安装说明.md](安装说明.md)**。
 
 ---
 
-## ⚙️ Configuration
+## 添加集成
 
-### 1. Bluetooth Discovery (Automatic)
+1. **设置 → 设备与服务 → 添加集成**，搜索 **蓝牙计量插座**（旧版本搜索 "KKL BLE"）。
+2. 选择蓝牙设备（广播名 `YUNM...`），或手动输入 MAC。
+3. **设备类型**：
+   - 普通插座 → `KKL 计量插座（经典协议）`
+   - 一直"协商中"、传感器不可用 → `KKL 计量插座（EB90 协议 / FF00）`
+4. 提交完成。Token / SN / PIN 全部留空即可。
 
-When your KKL socket is powered on and within range of Home Assistant or an ESPHome Bluetooth Proxy:
-1. Go to **Settings** > **Devices & Services**.
-2. Home Assistant will automatically discover the socket as **KKL Socket XXXX**.
-3. Click **Configure**.
-4. Confirm the setup dialog:
-   * **Data Polling Interval (seconds)**: Default is `30`s (recommended: `10`–`60`s).
-   * **Optional Settings (Collapsed by default)**:
-     * **Device Serial Number (SN)**: Optional (e.g., `KK00264IEXXX`). Only used to display the official SN on the device card. Leave empty to identify by MAC.
-     * **WeChat Miniprogram Token**: Optional. Leave empty for 100% local BLE operation.
-     * **PIN Code**: Not used for power sockets; leave empty.
-5. Click **Submit**.
+## 可用实体
 
-### 2. Manual Configuration
+| 类型 | 实体 |
+|---|---|
+| 传感器 | 电压 / 电流 / 功率 / 功率因数 / 频率 / 累计电量 / 累计金额 / 通电时长 / 碳排放 / 信号强度 / 解码模式 |
+| 开关 | 插座通断 |
+| 数值 | 电费单价 / 告警功率 / 点动时长 |
+| 选择 | 通电默认状态（开 / 关 / 记忆） |
+| 按钮 | 电量清零 / 时长清零 / 金额清零 / 全部清零 |
 
-If discovery does not pop up automatically:
-1. Go to **Settings** > **Devices & Services** > **Add Integration**.
-2. Search for **KKL BLE**.
-3. Select your device from the discovered BLE devices dropdown, or choose **Manually enter MAC address**.
-4. Enter the 12-digit MAC address (e.g. `26:04:18:00:XX:XX`) and submit.
+## 常见问题
 
-### 3. Modifying Options
+**Q：添加后全部"不可用"、解码模式显示"协商中"？**
+A：设备类型选错。删除条目，重加并选 EB90 类型。
 
-Click **Configure** on the KKL BLE integration card at any time to adjust the polling interval or optional metadata.
+**Q：信号强度 unknown？**
+A：本版本已从连接读取。若仍 unknown，检查蓝牙适配器与距离（正常 -40 ~ -80 dBm）。
 
----
+**Q：通电时长比实际短？**
+A：该值是插座**自上次清零以来的累计**，非"今天开始使用"计时；本版本会保持单调并在 HA 重启后保留。
 
-## 📊 Entities & Sensors
-
-### Measurements & States
-
-| Entity | Domain | Category | Description |
-| :--- | :--- | :---: | :--- |
-| **Outlet Switch** | `switch` | - | Toggle socket relay on / off |
-| **Voltage** | `sensor` | - | Real-time AC voltage (V) |
-| **Current** | `sensor` | - | Real-time AC current (A) |
-| **Power** | `sensor` | - | Real-time active power (W) |
-| **Power Factor** | `sensor` | - | Power factor (0.00 – 1.00) |
-| **Cumulative Energy** | `sensor` | - | Total accumulated energy (kWh) *(Energy Dashboard compatible)* |
-| **Accumulated Cost** | `sensor` | - | Total cost calculated by electricity unit price |
-| **Accumulated Duration** | `sensor` | Diagnostic | Total powered-on duration (minutes) |
-| **CO₂ Emission** | `sensor` | - | Estimated carbon emissions (kg) |
-| **Signal Strength (RSSI)** | `sensor` | Diagnostic | BLE signal strength in dBm |
-| **Decoding Mode** | `sensor` | Diagnostic | Active negotiated protocol mode & framing attributes |
-
-### Controls & Configuration
-
-| Entity | Domain | Category | Description |
-| :--- | :--- | :---: | :--- |
-| **Power-On Status** | `select` | Config | Relay behavior upon power restoration (`Off`, `On`, `Restore`) |
-| **Electricity Price** | `number` | Config | Unit price per kWh for cost calculation |
-| **Power Limit** | `number` | Config | Overload threshold (W) |
-| **Inching Time** | `number` | Config | Auto-shutoff timer after being switched on |
-| **Sync Data** | `button` | Diagnostic (Disabled) | Trigger an immediate manual BLE poll (disabled by default) |
-| **Clear Energy** | `button` | Diagnostic | Reset accumulated energy counter to 0 |
-| **Clear Time** | `button` | Diagnostic | Reset accumulated timer counter to 0 |
-| **Clear Cost** | `button` | Diagnostic | Reset accumulated cost counter to 0 |
-| **Clear All** | `button` | Diagnostic | Reset all cumulative statistics to 0 |
+**Q：需要 Token / SN / PIN 吗？**
+A：不需要，全部留空即可纯本地运行。
 
 ---
 
-## ❓ Frequently Asked Questions (FAQ)
-
-### Q: Do I need a WeChat Token, Serial Number, or PIN?
-**No.** For metering sockets, all three fields can be left completely empty.
-* **WeChat Token**: Only used if you want background cloud queries to Yunmu's MQTT API. Leaving it empty runs the integration in **100% pure local offline BLE mode**.
-* **Serial Number (SN)**: Only used for visual display on the HA Device Info card. Local BLE framing encryption is derived from the hardware MAC address, not the SN.
-* **PIN**: Power metering sockets do not use PIN authentication.
-
-### Q: How do I connect via an ESPHome Bluetooth Proxy?
-No special configuration is required! As long as you have an ESPHome device running `bluetooth_proxy: active: true`, Home Assistant will automatically route the BLE connection through the closest proxy with the strongest RSSI. The integration's keep-alive and dual-tier timeout mechanisms ensure reliable proxy connectivity.
-
-### Q: How do I add the socket to the Home Assistant Energy Dashboard?
-1. Open Home Assistant and navigate to **Settings** > **Dashboards** > **Energy**.
-2. Under **Electricity grid** > **Individual devices**, click **Add Device**.
-3. Select `sensor.kkl_socket_xxxx_energy` (Cumulative Energy).
-4. Save and allow 1–2 hours for the first statistics bars to appear.
-
----
-
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+仓库地址：https://github.com/zyunling/kkl_ble

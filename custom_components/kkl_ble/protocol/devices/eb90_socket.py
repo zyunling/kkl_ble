@@ -146,7 +146,12 @@ class EB90SocketDevice(KKLBLEMeterSocket):
                 self.data.is_on = state
 
         self.available = True
-        self.protocol_mode = f"EB90 (0xEB90) cmd=0x{command:04X}"
+        # Keep the sensor STATE constant. Including the per-frame command word
+        # made it flip between 0xF008/0xF001 on every poll, flooding the HA
+        # logbook. Protocol identity is static; the last command is diagnostic
+        # metadata and belongs in attributes (attribute changes do not create
+        # logbook entries, only state changes do).
+        self.protocol_mode = "EB90 (0xEB90)"
         self.protocol_attributes = {
             "protocol_family": "EB90",
             "frame_header": "0xEB90",
@@ -154,6 +159,7 @@ class EB90SocketDevice(KKLBLEMeterSocket):
             "notify_uuid": eb90.EB90_NOTIFY_UUID,
             "write_uuid": eb90.EB90_WRITE_UUID,
             "encryption": "None (big-endian uint16)",
+            "last_command": f"0x{command:04X}",
         }
 
     def build_poll_command(self) -> bytes:

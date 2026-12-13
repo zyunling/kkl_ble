@@ -111,6 +111,12 @@ class EB90SocketDevice(KKLBLEMeterSocket):
             rt = eb90.parse_realtime(payload)
             if rt is None:
                 return
+            # Realtime frame (0xF001) does not carry relay state. Preserve the
+            # current is_on, which is maintained separately by 0xF008 replies
+            # and by optimistic updates on turn_on/turn_off. Otherwise replacing
+            # self.data with a fresh SocketData would reset is_on to False and
+            # the switch would flip back to OFF on every poll.
+            rt.is_on = self.data.is_on
             rt.unit_price = self.electric_price
             rt.power_limit = self.power_limit
             rt.cost = round(rt.energy * self.electric_price, 2)

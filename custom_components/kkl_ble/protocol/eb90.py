@@ -14,7 +14,7 @@ import logging
 import struct
 from typing import Any
 
-from ..const import PowerOnState, SocketClearType
+from ..const import CO2_EMISSION_FACTOR, PowerOnState, SocketClearType
 from .commands import SocketData
 
 _LOGGER = logging.getLogger(__name__)
@@ -150,7 +150,7 @@ def parse_realtime(data: bytes) -> SocketData | None:
 
     result.energy = round(energy_raw, 3)
     result.cost = round(result.energy * result.unit_price, 2)
-    result.co2_emission = round(result.energy * 0.785, 3)
+    result.co2_emission = round(result.energy * CO2_EMISSION_FACTOR, 3)
     # Diagnostic: expose the raw on-time counter so a wrong unit can be
     # identified from the log without another firmware round-trip.
     _LOGGER.debug(

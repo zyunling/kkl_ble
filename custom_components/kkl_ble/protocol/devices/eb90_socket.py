@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from ...const import (
+    CO2_EMISSION_FACTOR,
     DEFAULT_ELECTRIC_PRICE,
     DEFAULT_POWER_LIMIT,
     KKLDeviceType,
@@ -124,7 +125,7 @@ class EB90SocketDevice(KKLBLEMeterSocket):
             if rt.energy < self.data.energy and rt.energy == 0.0:
                 rt.energy = self.data.energy
                 rt.cost = round(rt.energy * self.electric_price, 2)
-                rt.co2_emission = round(rt.energy * 0.785, 3)
+                rt.co2_emission = round(rt.energy * CO2_EMISSION_FACTOR, 3)
 
             # On-time counter: the device reports elapsed seconds since its own
             # last clear (verified 1:1 against wall clock). It can jump back to 0

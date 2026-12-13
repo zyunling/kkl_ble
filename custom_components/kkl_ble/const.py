@@ -38,6 +38,11 @@ CONF_USE_CLOUD_FALLBACK: Final = "use_cloud_fallback"
 DEFAULT_SCAN_INTERVAL: Final = 30  # seconds
 DEFAULT_ELECTRIC_PRICE: Final = 0.6  # currency unit per kWh
 DEFAULT_POWER_LIMIT: Final = 2500  # Watts
+
+# Grid carbon emission factor (kg CO2 per kWh).
+# Source: China MEE / NBS, 2023 national average grid emission factor 0.5306
+# kgCO2/kWh. Change here to use a regional factor (e.g. East China 0.5500).
+CO2_EMISSION_FACTOR: Final = 0.5306
 DEFAULT_TIMEOUT: Final = 10.0  # seconds
 
 # Frame Protocol Headers

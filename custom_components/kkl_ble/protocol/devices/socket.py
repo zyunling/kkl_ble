@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from ...const import (
+    CO2_EMISSION_FACTOR,
     DEFAULT_ELECTRIC_PRICE,
     DEFAULT_POWER_LIMIT,
     KKLDeviceType,
@@ -69,7 +70,7 @@ class KKLBLEMeterSocket(KKLDeviceBase):
             if parsed.energy < self.data.energy and parsed.energy == 0.0:
                 parsed.energy = self.data.energy
                 parsed.cost = round(parsed.energy * parsed.unit_price, 2)
-                parsed.co2_emission = round(parsed.energy * 0.785, 3)
+                parsed.co2_emission = round(parsed.energy * CO2_EMISSION_FACTOR, 3)
         self.data = parsed
 
         # Dynamic model & firmware version identification based entirely on payload signature

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any
 
-from ..const import PowerOnState, SocketClearType
+from ..const import CO2_EMISSION_FACTOR, PowerOnState, SocketClearType
 from .crc import parse_mac_from_local_name
 from .framing import create_long_frame, encrypt_payload_v2
 
@@ -224,7 +224,7 @@ def parse_socket_data_payload(
                 data.energy = 0.0
 
             data.cost = round(data.energy * data.unit_price, 2)
-            data.co2_emission = round(data.energy * 0.785, 3)
+            data.co2_emission = round(data.energy * CO2_EMISSION_FACTOR, 3)
             return data
 
         # 2. KKL V5 18-byte response format (masked with socket XOR key in payload[2])
@@ -255,7 +255,7 @@ def parse_socket_data_payload(
             data.energy = round(raw_e / 1000.0, 3)
 
             data.cost = round(data.energy * default_price, 2)
-            data.co2_emission = round(data.energy * 0.785, 3)
+            data.co2_emission = round(data.energy * CO2_EMISSION_FACTOR, 3)
             return data
 
         # 3. Guarded unmasked packet format (payload[0] == 0x01 and payload[1] in (0x00, 0x01))
@@ -273,7 +273,7 @@ def parse_socket_data_payload(
             if length >= 14:
                 raw_e = (payload[10] << 24) | (payload[11] << 16) | (payload[12] << 8) | payload[13]
                 data.energy = round(raw_e / 1000.0, 3)
-                data.co2_emission = round(data.energy * 0.785, 3)
+                data.co2_emission = round(data.energy * CO2_EMISSION_FACTOR, 3)
             if length >= 18:
                 data.duration = (payload[14] << 24) | (payload[15] << 16) | (payload[16] << 8) | payload[17]
             if length >= 22:

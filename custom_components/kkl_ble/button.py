@@ -57,11 +57,15 @@ async def _async_clear(coord: KKLDataUpdateCoordinator, clear_type: SocketClearT
         # a response (the socket sends none). Waiting here only causes a
         # timeout and delays the local baseline reset.
         is_eb90 = getattr(coord.device, "is_eb90", False)
-        await coord.async_send_command(cmd, wait_response=not is_eb90)
+        _LOGGER.warning("EB CLEAR press: frame=%s eb90=%s", cmd.hex(), is_eb90)
+        resp = await coord.async_send_command(cmd, wait_response=not is_eb90)
+        _LOGGER.warning("EB CLEAR sent: resp=%s", resp.hex() if resp else None)
         # EB90 sockets clear counters on the device; reset HA's monotonic
         # baselines too, otherwise the next poll restores the old values.
         if is_eb90:
             coord.reset_runtime_state()
+            _LOGGER.warning("EB CLEAR after reset: energy=%s duration=%s",
+                            coord.device.data.energy, coord.device.data.duration)
         await coord.async_request_refresh()
 
 

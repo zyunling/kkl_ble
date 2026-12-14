@@ -158,6 +158,19 @@ class EB90SocketDevice(KKLBLEMeterSocket):
                 self.data.power_limit = self.power_limit
                 _LOGGER.debug("EB90 config cached: price=%s limit=%s",
                               self.electric_price, self.power_limit)
+                # One-shot diagnostic: decode the full options bitfield so the
+                # power-on relay state can be verified after the safety fix.
+                if not getattr(self, "_options_logged", False):
+                    bits = format(cfg["options"] & 0x1FFF, "013b")
+                    relay_status = int(bits[1:3], 2)  # 0=restore,1=off,2=on
+                    _LOGGER.warning(
+                        "EB90 CONFIG options=0x%04X bits=%s relay_status=%s "
+                        "(0=restore/keep, 1=power-on-OFF, 2=power-on-ON) "
+                        "low_power=%s overload_power=%s",
+                        cfg["options"], bits, relay_status,
+                        cfg["low_power"], cfg["overload_power"],
+                    )
+                    self._options_logged = True
 
         self.available = True
         # Keep the sensor STATE constant. Including the per-frame command word
@@ -261,9 +274,13 @@ class EB90SocketDevice(KKLBLEMeterSocket):
         self.data.inching_switch = enable
         self.data.inching_time = duration_seconds
         countdown_raw = int(duration_seconds * 200) if enable else 0
-        # Echo current state - never force ON. This prevents an accidental
-        # power-on (e.g. a PC connected) when the user only edits a setting.
-        return eb90.build_switch(self.data.is_on, countdown_raw)
+        # SAFETY: only touch the relay when it is currently ON. If the outlet
+        # is off, return None so number.py skips the write entirely - editing
+        # a config value must never power a connected device.
+        if not self.data.is_on:
+            _LOGGER.debug("Inching timer updated locally only (relay is OFF)")
+            return None
+        return eb90.build_switch(True, countdown_raw)
 
     @property
     def device_info(self) -> Any:

@@ -61,6 +61,9 @@ class EB90SocketDevice(KKLBLEMeterSocket):
         self._initialized = False
         # Distinguish real cumulative on-time from an offset seen at first boot.
         self._duration_offset: int | None = None
+        # Last config read from the socket (0xF002). Used as the base for
+        # read-modify-write so changing one setting does not clobber others.
+        self._config: dict[str, Any] | None = None
 
     # ---- protocol identity (used by coordinator to pick GATT UUIDs) ----
     @property
@@ -144,6 +147,17 @@ class EB90SocketDevice(KKLBLEMeterSocket):
             state = eb90.parse_switch(payload)
             if state is not None:
                 self.data.is_on = state
+        elif command == eb90.CMD_PARAMS:
+            cfg = eb90.parse_config(payload)
+            if cfg is not None:
+                self._config = cfg
+                # Keep displayed price/limit in sync with what the socket holds.
+                self.electric_price = round(cfg["price_cents"] / 100, 2)
+                self.data.unit_price = self.electric_price
+                self.power_limit = cfg["overload_power"]
+                self.data.power_limit = self.power_limit
+                _LOGGER.debug("EB90 config cached: price=%s limit=%s",
+                              self.electric_price, self.power_limit)
 
         self.available = True
         # Keep the sensor STATE constant. Including the per-frame command word
@@ -185,39 +199,65 @@ class EB90SocketDevice(KKLBLEMeterSocket):
         """
         return eb90.build_clear(eb90.CLEAR_ALL_VALUE)
 
+    def _config_base(self) -> dict[str, Any]:
+        """Return the cached socket config, or a safe vendor default."""
+        return dict(self._config) if self._config else dict(eb90.DEFAULT_CONFIG)
+
     def build_set_cfg_meter_command(
         self,
         unit_price: float | None = None,
         power_threshold: int | None = None,
     ) -> bytes:
+        """Write unit price using a read-modify-write of the full config frame."""
         price = unit_price if unit_price is not None else self.electric_price
         self.electric_price = price
         self.data.unit_price = price
-        return eb90.build_set_config(
-            unit_price=price,
-            overload_power=int(power_threshold or self.power_limit),
-        )
+        changes: dict[str, Any] = {"price_cents": int(round(price * 100))}
+        if power_threshold is not None:
+            self.power_limit = int(power_threshold)
+            changes["overload_power"] = int(power_threshold)
+        return eb90.build_set_config(self._config_base(), **changes)
 
     def build_set_power_limit_command(
         self,
         upper_limit: int,
         lower_limit: int = 0,
     ) -> bytes:
-        self.power_limit = upper_limit
-        self.data.power_limit = upper_limit
+        """Write overload/alarm power (W) without clobbering other settings."""
+        self.power_limit = int(upper_limit)
+        self.data.power_limit = int(upper_limit)
         return eb90.build_set_config(
-            unit_price=self.electric_price,
-            overload_power=int(upper_limit),
+            self._config_base(), overload_power=int(upper_limit)
         )
 
     def build_set_power_on_status_command(self, status: PowerOnState) -> bytes:
+        """Set relay state on power restoration via the config options bitfield.
+
+        In the EB90 config 'options' bitfield, bits 1..2 (0-indexed) hold the
+        relay status: 2 = ON, 1 = OFF, 0 = restore previous.
+        """
         self.data.power_on_status = status
-        return eb90.build_query(eb90.CMD_PARAMS)
+        cfg = self._config_base()
+        options = int(cfg.get("options", 0))
+        power_on_bits = {PowerOnState.ON: 2, PowerOnState.OFF: 1,
+                         PowerOnState.RESTORE: 0}.get(status, 0)
+        options = (options & ~0x0006) | ((power_on_bits & 0x3) << 1)
+        return eb90.build_set_config(cfg, options=options)
 
     def build_set_inching_command(self, enable: bool, duration_seconds: int) -> bytes:
+        """Set the countdown auto-off timer (inching / 点动定时).
+
+        The vendor protocol has no separate inching command: countdown is sent
+        together with a relay action on 0xF008. We keep the current on/off state
+        and attach the requested countdown. The on-wire unit is 1/200 second
+        (mini program parses getInt32/200 as seconds), so seconds are x200.
+        """
         self.data.inching_switch = enable
         self.data.inching_time = duration_seconds
-        return eb90.build_query(eb90.CMD_PARAMS)
+        countdown_raw = int(duration_seconds * 200) if enable else 0
+        # Inching means "turn ON then auto-off after N seconds"; send an ON
+        # action carrying the countdown. Disabling cancels it with a plain ON.
+        return eb90.build_switch(True, countdown_raw)
 
     @property
     def device_info(self) -> Any:

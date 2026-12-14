@@ -608,8 +608,16 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
         # One-time init sequence mirroring the vendor mini program:
         # 0xF002 (params) then 0xF004 (flash), then start polling.
         if not getattr(self.device, "_initialized", False):
-            for cmd in self.device.build_init_commands():
-                await self.async_send_command(cmd, wait_response=False, timeout=1.0)
+            init_cmds = self.device.build_init_commands()
+            for idx, cmd in enumerate(init_cmds):
+                # First init command is 0xF002 (config read). Wait for its
+                # response so the config cache is populated before any setting
+                # write; otherwise a write could fall back to defaults and
+                # clobber the socket's real configuration.
+                is_cfg_read = getattr(self.device, "is_eb90", False) and idx == 0
+                await self.async_send_command(
+                    cmd, wait_response=is_cfg_read, timeout=2.0 if is_cfg_read else 1.0
+                )
                 await asyncio.sleep(0.4)
             self.device._initialized = True
 

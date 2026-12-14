@@ -41,24 +41,6 @@ BUTTON_DESCRIPTIONS: tuple[KKLButtonEntityDescription, ...] = (
         press_action=lambda coord: coord.async_request_refresh(),
     ),
     KKLButtonEntityDescription(
-        key="clear_energy",
-        translation_key="clear_energy",
-        entity_category=EntityCategory.CONFIG,
-        press_action=lambda coord: _async_clear(coord, SocketClearType.ENERGY),
-    ),
-    KKLButtonEntityDescription(
-        key="clear_time",
-        translation_key="clear_time",
-        entity_category=EntityCategory.CONFIG,
-        press_action=lambda coord: _async_clear(coord, SocketClearType.TIME),
-    ),
-    KKLButtonEntityDescription(
-        key="clear_cost",
-        translation_key="clear_cost",
-        entity_category=EntityCategory.CONFIG,
-        press_action=lambda coord: _async_clear(coord, SocketClearType.COST),
-    ),
-    KKLButtonEntityDescription(
         key="clear_all",
         translation_key="clear_all",
         entity_category=EntityCategory.CONFIG,

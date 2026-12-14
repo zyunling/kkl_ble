@@ -144,7 +144,7 @@
         "name": "Clear cost"
       },
       "clear_all": {
-        "name": "Clear all"
+        "name": "Clear accumulated data"
       }
     },
     "number": {

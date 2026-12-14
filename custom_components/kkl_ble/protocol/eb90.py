@@ -78,48 +78,73 @@ def build_switch(on: bool, countdown: int = 0) -> bytes:
     )
 
 
-def build_set_config(
-    overpressure: int = 0,
-    undervoltage: int = 0,
-    overcurrent: int = 0,
-    overload_power: int = 0,
-    low_power: int = 0,
-    unit_price: float = 0.6,
-    password: int = 0,
-    options: int = 0,
-    device_name_ascii: str = "",
-    model_code: str = "B0",
-) -> bytes:
-    """Build the 56-byte 0xF002 configuration frame (matches mini program buildData).
+# Default config values from the vendor mini program. Used only as a
+# last-resort fallback when the socket does not answer a config read.
+DEFAULT_CONFIG: dict[str, Any] = {
+    "overpressure": 2800,      # 280.0 V, stored as x10
+    "undervoltage": 1700,      # 170.0 V, stored as x10
+    "overcurrent": 160,        # 16.0 A, stored as x10
+    "overload_power": 2000,    # 2000 W
+    "low_power": 50,           # W
+    "price_cents": 57,         # 0.57 yuan, stored as x100
+    "password": 0,
+    "options": 0x0005,         # relay_status=1, led_off=1 (mini program default)
+    "name_words": [0x4040] * 13,  # '@' padding
+}
 
-    Word layout after the 6-byte header:
-        6: overpressure, 8: undervoltage, 10: overcurrent,
-        12: overload_power, 14: low_power, 16: price(*100),
-        18: password, 20: options, 22..47: device name ascii (13 words),
-        48..52: reserved zeros, 54: checksum
+
+def parse_config(data: bytes) -> dict[str, Any] | None:
+    """Parse a 56-byte (28-word) 0xF002 configuration frame into raw words.
+
+    Word indices (header/cmd/len occupy 0..2):
+        3 overpressure(x10), 4 undervoltage(x10), 5 overcurrent(x10),
+        6 overload_power(W), 7 low_power(W), 8 price(x100), 9 password,
+        10 options(bitfield), 11..23 device-name words (13), 24..26 reserved,
+        27 checksum.
+    Values are kept in their raw on-wire units so a read-modify-write does not
+    lose precision or clobber unrelated settings.
     """
-    length = 28
-    # Mini program pads device name to 48 chars with "40" (ASCII '@') repeated.
-    name = (device_name_ascii or "")[:48]
-    name = name + "@@" * ((48 - len(name)) // 2)
-    suffix = "B1" if model_code == "EM12" else "B0"
-    blob = name + suffix
-    name_words: list[int] = []
-    for i in range(13):
-        chunk = blob[i * 4:(i + 1) * 4].ljust(4, "0")
-        try:
-            name_words.append(int(chunk, 16))
-        except ValueError:
-            name_words.append(0)
+    if len(data) < 56:
+        return None
+    header, cmd, _ = parse_header(data)
+    if header != EB90_HEADER or cmd != CMD_PARAMS:
+        return None
+    words = struct.unpack_from(">28H", data, 0)
+    return {
+        "overpressure": words[3],
+        "undervoltage": words[4],
+        "overcurrent": words[5],
+        "overload_power": words[6],
+        "low_power": words[7],
+        "price_cents": words[8],
+        "password": words[9],
+        "options": words[10],
+        "name_words": list(words[11:24]),
+    }
 
-    price_cents = int(round(unit_price * 100))
+
+def build_set_config(cfg: dict[str, Any], **changes: Any) -> bytes:
+    """Build the 56-byte 0xF002 config frame from a full config dict.
+
+    ``cfg`` must be a dict returned by :func:`parse_config` (or DEFAULT_CONFIG).
+    Only keys present in ``changes`` are overridden, so unrelated settings such
+    as over/under-voltage and the device name are preserved on write-back.
+    """
+    merged = dict(cfg)
+    merged.update(changes)
+    name_words = list(merged.get("name_words") or DEFAULT_CONFIG["name_words"])
+    name_words = (name_words + [0x4040] * 13)[:13]
     body = [
-        overpressure, undervoltage, overcurrent, overload_power, low_power,
-        price_cents, int(password), int(options),
+        int(merged.get("overpressure", 0)),
+        int(merged.get("undervoltage", 0)),
+        int(merged.get("overcurrent", 0)),
+        int(merged.get("overload_power", 0)),
+        int(merged.get("low_power", 0)),
+        int(merged.get("price_cents", 0)),
+        int(merged.get("password", 0)),
+        int(merged.get("options", 0)),
     ] + name_words + [0, 0, 0]
-    words = [EB90_HEADER, CMD_PARAMS, length] + body
-    if len(words) != 27:
-        _LOGGER.debug("EB90 config word count unexpected: %d", len(words))
+    words = [EB90_HEADER, CMD_PARAMS, 28] + body
     chk = _checksum(words)
     return struct.pack(">28H", *(words + [chk]))
 

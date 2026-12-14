@@ -233,31 +233,37 @@ class EB90SocketDevice(KKLBLEMeterSocket):
     def build_set_power_on_status_command(self, status: PowerOnState) -> bytes:
         """Set relay state on power restoration via the config options bitfield.
 
-        In the EB90 config 'options' bitfield, bits 1..2 (0-indexed) hold the
-        relay status: 2 = ON, 1 = OFF, 0 = restore previous.
+        Mini program parseSettingData reads options as a 13-bit string:
+            bit12 led_off, bits11-10 relay_status, bit9 over_under_voltage,
+            bit8 overload_power_off, bits7-4 low_power_time,
+            bit3 auto_rest_screen, bits2-0 backlight_level.
+        relay_status: 2 = ON, 1 = OFF, 0 = restore previous (safe default).
         """
         self.data.power_on_status = status
         cfg = self._config_base()
         options = int(cfg.get("options", 0))
         power_on_bits = {PowerOnState.ON: 2, PowerOnState.OFF: 1,
                          PowerOnState.RESTORE: 0}.get(status, 0)
-        options = (options & ~0x0006) | ((power_on_bits & 0x3) << 1)
+        # relay_status occupies bits 10-11 -> mask 0x0C00.
+        options = (options & ~0x0C00) | ((power_on_bits & 0x3) << 10)
         return eb90.build_set_config(cfg, options=options)
 
     def build_set_inching_command(self, enable: bool, duration_seconds: int) -> bytes:
-        """Set the countdown auto-off timer (inching / 点动定时).
+        """Set the countdown auto-off timer (点动定时).
 
-        The vendor protocol has no separate inching command: countdown is sent
-        together with a relay action on 0xF008. We keep the current on/off state
-        and attach the requested countdown. The on-wire unit is 1/200 second
-        (mini program parses getInt32/200 as seconds), so seconds are x200.
+        SAFETY: this must NEVER turn the relay on by itself. A config number
+        change is not a user command to power the outlet. The vendor protocol
+        couples countdown with a relay action on 0xF008, so to avoid changing
+        relay state we echo the CURRENT state with the new countdown. Setting
+        the value while the outlet is off therefore keeps it off.
+        On-wire unit is 1/200 second (mini program parses getInt32/200).
         """
         self.data.inching_switch = enable
         self.data.inching_time = duration_seconds
         countdown_raw = int(duration_seconds * 200) if enable else 0
-        # Inching means "turn ON then auto-off after N seconds"; send an ON
-        # action carrying the countdown. Disabling cancels it with a plain ON.
-        return eb90.build_switch(True, countdown_raw)
+        # Echo current state - never force ON. This prevents an accidental
+        # power-on (e.g. a PC connected) when the user only edits a setting.
+        return eb90.build_switch(self.data.is_on, countdown_raw)
 
     @property
     def device_info(self) -> Any:

@@ -88,7 +88,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "low_power": 50,           # W
     "price_cents": 57,         # 0.57 yuan, stored as x100
     "password": 0,
-    "options": 0x0005,         # relay_status=1, led_off=1 (mini program default)
+    # Safe fallback: relay_status=0 (restore), all feature flags off,
+    # backlight_level=0. Only used when a config read fails; a real read
+    # (cached in EB90SocketDevice._config) is always preferred for writes.
+    "options": 0x0000,
     "name_words": [0x4040] * 13,  # '@' padding
 }
 

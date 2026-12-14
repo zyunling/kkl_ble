@@ -34,6 +34,8 @@ CMD_SWITCH = 0xF008         # relay control + countdown
 CMD_RECORD_MIN = 0xF00D     # 60-minute history
 CMD_RECORD_HOUR = 0xF00E    # 48-hour history
 CMD_RECORD_DAY = 0xF00F     # 90-day history
+CMD_CLEAR = 0xF020          # clear accumulated data
+CLEAR_ALL_VALUE = 0x4352    # vendor mini program fixed clear-all value (17234)
 
 
 def _checksum(words: list[int]) -> int:
@@ -45,6 +47,17 @@ def build_query(command: int) -> bytes:
     """Build the 8-byte no-data query frame: [EB90][cmd][4][checksum]."""
     words = [EB90_HEADER, command, 4]
     return struct.pack(">HHHH", EB90_HEADER, command, 4, _checksum(words))
+
+
+def build_clear(value: int = CLEAR_ALL_VALUE) -> bytes:
+    """Build the 10-byte clear-data frame (mini program clearData command).
+
+    Layout: [EB90][0xF020][5 words][value][checksum]. The vendor mini program
+    sends a single fixed value 0x4352 to clear all accumulated counters; there
+    is no per-counter clear in this protocol variant.
+    """
+    words = [EB90_HEADER, CMD_CLEAR, 5, value]
+    return struct.pack(">HHHHH", *words, _checksum(words))
 
 
 def build_switch(on: bool, countdown: int = 0) -> bytes:

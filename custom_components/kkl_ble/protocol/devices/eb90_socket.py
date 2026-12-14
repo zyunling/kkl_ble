@@ -177,12 +177,13 @@ class EB90SocketDevice(KKLBLEMeterSocket):
         return eb90.build_switch(is_on, 0)
 
     def build_clear_zero_command(self, clear_type: SocketClearType) -> bytes:
-        """EB90 sockets clear via the 0xF002 config frame's options bit field.
+        """Build the real EB90 clear-data frame (0xF020, value 0x4352).
 
-        The vendor mini program has no explicit clear command for this variant;
-        fall back to a config write. Returned frame is still safe to send.
+        Unlike the classic protocol, the EB90 variant has a single "clear all"
+        command from the vendor mini program; it cannot clear energy/time/cost
+        individually. Every clear button therefore sends this same frame.
         """
-        return eb90.build_query(eb90.CMD_PARAMS)
+        return eb90.build_clear(eb90.CLEAR_ALL_VALUE)
 
     def build_set_cfg_meter_command(
         self,

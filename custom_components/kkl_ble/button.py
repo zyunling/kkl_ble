@@ -72,6 +72,10 @@ async def _async_clear(coord: KKLDataUpdateCoordinator, clear_type: SocketClearT
     if isinstance(coord.device, KKLBLEMeterSocket):
         cmd = coord.device.build_clear_zero_command(clear_type)
         await coord.async_send_command(cmd, wait_response=True)
+        # EB90 sockets clear counters on the device; reset HA's monotonic
+        # baselines too, otherwise the next poll restores the old values.
+        if getattr(coord.device, "is_eb90", False):
+            coord.reset_runtime_state()
         await coord.async_request_refresh()
 
 

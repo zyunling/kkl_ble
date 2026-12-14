@@ -159,6 +159,36 @@ class KKLDataUpdateCoordinator(DataUpdateCoordinator[KKLDeviceBase]):
         except Exception as err:
             _LOGGER.debug("Failed to persist runtime state for %s: %s", self.mac, err)
 
+    def reset_runtime_state(self) -> None:
+        """Reset persisted monotonic baselines after a device-side clear.
+
+        Clearing the socket makes its counters return 0. Without resetting
+        these baselines the next poll would restore the old high-water mark,
+        so the clear button would appear to do nothing.
+        """
+        self._last_persisted_duration = 0
+        self._last_persisted_energy = 0.0
+        dev = self.device
+        if hasattr(dev, "_persisted_duration"):
+            dev._persisted_duration = 0
+        data = getattr(dev, "data", None)
+        if data is not None:
+            data.energy = 0.0
+            data.cost = 0.0
+            data.co2_emission = 0.0
+            data.duration = 0
+        # Persist the cleared baselines so an HA restart keeps them at 0.
+        if self.config_entry:
+            try:
+                new_data = dict(self.config_entry.data)
+                new_data["eb_duration"] = 0
+                new_data["eb_energy"] = 0.0
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data=new_data
+                )
+            except Exception as err:
+                _LOGGER.debug("Failed to persist cleared state for %s: %s", self.mac, err)
+
     def set_token(self, token: str | None) -> None:
         """Update cloud token dynamically."""
         if token and token.strip():

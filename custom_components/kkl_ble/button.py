@@ -53,10 +53,14 @@ async def _async_clear(coord: KKLDataUpdateCoordinator, clear_type: SocketClearT
     """Send clear zero command and refresh."""
     if isinstance(coord.device, KKLBLEMeterSocket):
         cmd = coord.device.build_clear_zero_command(clear_type)
-        await coord.async_send_command(cmd, wait_response=True)
+        # The vendor mini program writes the clear frame and does NOT wait for
+        # a response (the socket sends none). Waiting here only causes a
+        # timeout and delays the local baseline reset.
+        is_eb90 = getattr(coord.device, "is_eb90", False)
+        await coord.async_send_command(cmd, wait_response=not is_eb90)
         # EB90 sockets clear counters on the device; reset HA's monotonic
         # baselines too, otherwise the next poll restores the old values.
-        if getattr(coord.device, "is_eb90", False):
+        if is_eb90:
             coord.reset_runtime_state()
         await coord.async_request_refresh()
 
@@ -91,6 +95,27 @@ async def async_setup_entry(
                 )
             except Exception as err:
                 _LOGGER.debug("Could not migrate sync_data button: %s", err)
+
+        # One-time cleanup: older versions exposed three separate clear
+        # buttons that no longer exist (EB90 sockets only support clear-all).
+        # Removing the code alone leaves orphan entities in the registry, so
+        # actively delete those entries once.
+        cleanup_flag = f"_removed_legacy_clear_buttons_{entry.entry_id}"
+        if not entry.data.get(cleanup_flag):
+            try:
+                from homeassistant.helpers import entity_registry as er
+                ent_reg = er.async_get(hass)
+                for suffix in ("clear_energy", "clear_time", "clear_cost"):
+                    unique_id = f"{coordinator.mac}_{suffix}"
+                    if entity_id := ent_reg.async_get_entity_id("button", DOMAIN, unique_id):
+                        ent_reg.async_remove(entity_id)
+                        _LOGGER.info("Removed legacy clear button %s", entity_id)
+                hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, cleanup_flag: True},
+                )
+            except Exception as err:
+                _LOGGER.debug("Could not remove legacy clear buttons: %s", err)
 
         entities = [
             KKLBLEButtonEntity(coordinator, description)
